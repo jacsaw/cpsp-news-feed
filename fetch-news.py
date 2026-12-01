@@ -48,7 +48,12 @@ def fetch_feed_content(page, url: str) -> bytes:
     # and clears in the browser context, then re-fetch the raw response
     # from inside the page so we get the actual feed body, not a
     # browser-rendered XML viewer.
-    page.goto(url, wait_until="networkidle", timeout=30000)
+    page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    # Cloudflare's interstitial keeps polling the network, so "networkidle"
+    # never fires; instead wait until the challenge page title is gone.
+    page.wait_for_function(
+        "!document.title.includes('Just a moment')", timeout=30000
+    )
     text = page.evaluate("(u) => fetch(u).then((r) => r.text())", url)
     return text.encode("utf-8")
 
@@ -59,7 +64,12 @@ def fetch_all():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(user_agent=USER_AGENT)
         for url in FEEDS:
-            content = fetch_feed_content(page, url)
+            try:
+                content = fetch_feed_content(page, url)
+            except Exception as e:
+                # One blocked/slow source shouldn't take down the whole run.
+                print(f"WARNING: failed to fetch {url}: {type(e).__name__}: {e}")
+                continue
             parsed = feedparser.parse(content)
             source_name = parsed.feed.get("title", url)
             for entry in parsed.entries:
