@@ -20,3 +20,8 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+bin/
+include/
+lib/
+lib64/
+lib64
