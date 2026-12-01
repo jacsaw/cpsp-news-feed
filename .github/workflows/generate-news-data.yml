@@ -12,6 +12,12 @@ on:
 permissions:
   contents: write  # needed to commit the updated output/feed.json back to the repo
 
+# Never run two fetches at once; a queued run waits for the current one
+# instead of racing it to push.
+concurrency:
+  group: fetch-news
+  cancel-in-progress: false
+
 jobs:
   fetch:
     runs-on: ubuntu-latest
@@ -26,7 +32,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install feedparser playwright
+          pip install -r requirements.txt
           playwright install --with-deps chromium
 
       - name: Run fetch script
@@ -37,5 +43,22 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add output/feed.json
-          git diff --staged --quiet && echo "No changes to commit" || git commit -m "Update feed.json [automated]"
-          git push
+          if git diff --staged --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "Update feed.json [automated]"
+
+          # Someone may have pushed to main while this job was running, which
+          # makes a plain push get rejected. Rebase our single commit onto the
+          # latest main and retry. "-X theirs" means: if feed.json conflicts,
+          # keep the freshly generated version (during a rebase, "theirs" is
+          # the commit being replayed, i.e. ours).
+          for attempt in 1 2 3 4 5; do
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}" && exit 0
+            echo "Push attempt $attempt failed; retrying in $((attempt * 5))s..."
+            git rebase --abort 2>/dev/null || true
+            sleep $((attempt * 5))
+          done
+          echo "Could not push after 5 attempts"
+          exit 1
